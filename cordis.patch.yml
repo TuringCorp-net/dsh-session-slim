@@ -6,6 +6,6 @@
       name: 'dsh-session-slim'
       config:
         enabled: true
-        minBytes: 5242880
+        minBytes: 1048576
         keepArchives: 5
         verbose: true

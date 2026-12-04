@@ -18,7 +18,7 @@ DSH_HOME=<home> dsh plugin --profile web remove dsh-session-slim
 - id: session-slim
   config:
     enabled: true
-    minBytes: 5242880   # 小于这个只 stat 一下，完全不介入
+    minBytes: 1048576   # 小于这个只 stat 一下，完全不介入（默认 1 MB）
     keepArchives: 5     # 每个会话保留几份瘦身前原件
     verbose: true
 ```

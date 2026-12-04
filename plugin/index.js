@@ -62,7 +62,7 @@ export const Config = null
 const DEFAULTS = {
   enabled: true,
   /** Skip logs smaller than this; the check itself costs one stat. */
-  minBytes: 5 * 1024 * 1024,
+  minBytes: 1 * 1024 * 1024,
   /** Keep this many pre-slim originals per session. */
   keepArchives: 5,
   /** Log every decision; set false to stay quiet. */

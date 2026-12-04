@@ -8,7 +8,7 @@ dsh plugin --profile web add dsh-session-slim   # or: github:TuringCorp-net/dsh-
 
 **What it does.** On `sessionPersistence.open()` — before the resume path reads the log — it materializes the *current official surface* as the stored session and moves the raw log to `<sessionDir>/archive/`. The resume then reads the small file through the normal path; nothing upstream is patched.
 
-It deliberately has no retention policy of its own: **when history is folded and what is folded is entirely DSH's compaction** (manual, or automatic at the context threshold). The plugin only writes "what is visible right now" to disk, once per open, and only when the stored log is above `minBytes` (default 5 MB).
+It deliberately has no retention policy of its own: **when history is folded and what is folded is entirely DSH's compaction** (manual, or automatic at the context threshold). The plugin only writes "what is visible right now" to disk, once per open, and only when the stored log is above `minBytes` (default 1 MB).
 
 **Measured on the 68.6 MB / 100k-event session from the report:**
 

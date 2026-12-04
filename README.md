@@ -61,10 +61,20 @@ Config (override in your profile patch under `id: session-slim`):
 - id: session-slim
   config:
     enabled: true
-    minBytes: 5242880   # below this the plugin only stats the file and stays out of the way
+    minBytes: 1048576   # below this the plugin only stats the file and stays out of the way
     keepArchives: 5     # pre-slim originals kept per session
     verbose: true
 ```
+
+**Choosing `minBytes` by link bandwidth.** The threshold trades disk writes for the
+time it takes to open a session: a bigger stored log is more bytes to read over the
+client's link on every open. The default **1 MB** is the aggressive setting and suits
+slow links — this is what we run on a 2 vCPU / 1.9 GB VM reached over a ~500 KB/s
+international link, where a 12 MB session took ~25 s to open and 1 MB keeps every
+session under a second. If your client reaches the host over a fast link (LAN, same
+region, same VPC), raise it to `3145728` (3 MB) or `5242880` (5 MB): bigger sessions
+are tolerated, each open transfers more, and the plugin steps in less often. The check
+itself is a single `stat`, so a low threshold costs nothing while sessions stay small.
 
 ## How it stays safe
 

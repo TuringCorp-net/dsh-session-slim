@@ -41,6 +41,10 @@ Nine sessions in total so far. The box now stores **34.1 MB of v4 logs** (down f
 pending (`626b4c52`, 13.0 MB). Disk sits at 69% (39 GB used of 58 GB) — the
 archives are the price of a one-command rollback.
 
+> These numbers were taken with the **5 MB** default that shipped up to 0.1.4.
+> 0.1.5 lowers the default to **1 MB**; the tables above are unchanged evidence
+> from the 0.1.0–0.1.4 runs, not a description of the new default.
+
 With nine sessions opened, the service holds **862 MB** (`memory.current`), and
 the cgroup peak has not moved past the 1,400 MB it reached during the first burst
 of four opens.
