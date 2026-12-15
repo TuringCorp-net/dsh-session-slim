@@ -27,6 +27,7 @@ DSH_HOME=<home> dsh plugin --profile web remove dsh-session-slim
 ```bash
 journalctl -u <your-dsh-service> | grep -E 'SESSION-SLIM|session-slim'
 # 挂载：      [SESSION-SLIM] mounted (minBytes=…, keepArchives=…, resolved=4/4)
+# 0.3.0 上还会多一段：…, resolved=4/4, optional=2/2（dsh-session-store + dsh-session-data-persisted）
 # 单次迁移：  session-slim: "<id>" 68.6 MB -> 81 KB, 49 turns, 80 messages, 6320 ms
 # 跳过：      … is owned by a live writer, leaving it alone
 # 跳过：      … skipped (archive already exists)

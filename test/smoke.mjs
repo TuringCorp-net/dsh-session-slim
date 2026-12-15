@@ -5,20 +5,16 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { Context } from '@deepseek-ai/cordis'
 import { slimSession, verifySession } from '../src/slim.mjs'
 import { searchArchive } from '../src/search.mjs'
+import { mountRuntime } from './harness.mjs'
 
 const root = mkdtempSync(path.join(os.tmpdir(), 'slim-smoke-'))
 const id = 'session-00000000-0000-4000-8000-000000000001'
 const cwd = root
 
 async function writeOriginal() {
-  const ctx = new Context()
-  const smod = await import('@deepseek-ai/dsh-session')
-  await ctx.plugin({ name: 'sessions', apply: smod.SessionStore })
-  const pmod = await import('@deepseek-ai/dsh-session-persistence-jsonl')
-  await ctx.plugin({ name: 'persistence', apply: c => pmod.apply(c, { root, compression: 'zstd' }) })
+  const ctx = await mountRuntime(root)
   const handle = await ctx.get('sessionPersistence').create({ version: 4, id, createdAt: Date.now(), cwd, isSeeded: false, delegationDepth: 0 })
   const events = []
   let seq = 0

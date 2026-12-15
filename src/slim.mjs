@@ -36,36 +36,74 @@ async function importPackage(envKey, specifier) {
 
 const mb = (n) => (n / 1048576).toFixed(1) + ' MB'
 
-async function runtime(root) {
+/** A package that only newer DSH builds ship; absent on older ones. */
+async function optionalPackage(envKey, specifier) {
+  try { return await importPackage(envKey, specifier) } catch { return null }
+}
+
+/**
+ * The smallest runtime that can open a stored session:
+ *   - the sessions store (DSH 0.3.0 moved it from dsh-session to its own package),
+ *   - the JSONL persistence backend,
+ *   - on DSH 0.3.0+, the SessionData service that `sessions.prepare(data)` consumes.
+ */
+export async function runtime(root) {
   const { Context } = await importPackage('DSH_SLIM_CORDIS', '@deepseek-ai/cordis')
   const ctx = new Context()
   const smod = await importPackage('DSH_SLIM_SESSION', '@deepseek-ai/dsh-session')
-  await ctx.plugin({ name: 'sessions', apply: smod.SessionStore })
+  const storeMod = await optionalPackage('DSH_SLIM_SESSIONSTORE', '@deepseek-ai/dsh-session-store')
+  const SessionStore = storeMod?.SessionStore ?? smod.SessionStore
+  if (SessionStore === undefined) throw new Error('this DSH build exports no SessionStore')
+  await ctx.plugin({ name: 'sessions', apply: SessionStore })
   const pmod = await importPackage('DSH_SLIM_PERSISTENCE', '@deepseek-ai/dsh-session-persistence-jsonl')
   await ctx.plugin({ name: 'persistence', apply: c => pmod.apply(c, { root, compression: 'zstd' }) })
-  return { ctx, mod: pmod }
+  const dataMod = await optionalPackage('DSH_SLIM_SESSIONDATA', '@deepseek-ai/dsh-session-data-persisted')
+  if (dataMod !== null) {
+    const SessionData = dataMod.default ?? dataMod.PersistedSessionDataService
+    await ctx.plugin({ name: 'sessionData', apply: SessionData })
+  }
+  return { ctx, mod: pmod, sessionData: dataMod !== null }
 }
 
-/** Replay the real resume path (open -> read(0) -> sessions.prepare) against a stored session. */
+/** Replay the real resume path against a stored session. */
 export async function verifySession(sessionsRoot, id) {
-  const { ctx } = await runtime(sessionsRoot)
-  const handle = await ctx.get('sessionPersistence').open(id, 'read')
-  const cold = await handle.read(0, undefined, {})
-  const session = ctx.sessions.prepare(id, {
-    seed: cold.events,
-    meta: structuredClone(handle.header),
-    inheritedEventCount: handle.inheritedEventCount,
-    eventState: cold.eventState,
-  })
-  const messages = session.deriveMessages()
-  const human = messages
-    .filter(m => m.role === 'user' || m.role === 'assistant')
-    .map(m => `${m.role}: ${(m.content ?? []).filter(p => p?.type === 'text').map(p => p.text.trim()).filter(Boolean).join(' ')}`)
-    .filter(line => line.slice(line.indexOf(': ') + 2).length > 0)
-  const hash = createHash('sha256').update(human.join('\n')).digest('hex').slice(0, 16)
-  await handle.close()
-  await ctx.scope?.dispose?.()
-  return { events: cold.events.length, messages: messages.length, humanMessages: human.length, humanChars: human.join('\n').length, humanHash: hash, header: handle.header }
+  const { ctx, sessionData } = await runtime(sessionsRoot)
+  let session
+  let header
+  let eventCount
+  let close
+  if (sessionData) {
+    // DSH 0.3.0: prepare() takes a writable SessionData (the resume path opens it the same way).
+    const data = await ctx.sessionData.open(id, { mode: 'write' })
+    header = data.header
+    eventCount = data.events.length
+    session = ctx.sessions.prepare(data, { mode: 'restore' })
+    close = () => data.close()
+  } else {
+    const handle = await ctx.get('sessionPersistence').open(id, 'read')
+    const cold = await handle.read(0, undefined, {})
+    header = handle.header
+    eventCount = cold.events.length
+    session = ctx.sessions.prepare(id, {
+      seed: cold.events,
+      meta: structuredClone(handle.header),
+      inheritedEventCount: handle.inheritedEventCount,
+      eventState: cold.eventState,
+    })
+    close = () => handle.close()
+  }
+  try {
+    const messages = session.deriveMessages()
+    const human = messages
+      .filter(m => m.role === 'user' || m.role === 'assistant')
+      .map(m => `${m.role}: ${(m.content ?? []).filter(p => p?.type === 'text').map(p => p.text.trim()).filter(Boolean).join(' ')}`)
+      .filter(line => line.slice(line.indexOf(': ') + 2).length > 0)
+    const hash = createHash('sha256').update(human.join('\n')).digest('hex').slice(0, 16)
+    return { events: eventCount, messages: messages.length, humanMessages: human.length, humanChars: human.join('\n').length, humanHash: hash, header }
+  } finally {
+    await close().catch(() => {})
+    await ctx.scope?.dispose?.()
+  }
 }
 
 /** Hash the human-visible lines of already-grouped turns. */
@@ -157,14 +195,20 @@ export async function slimSession(options) {
     throw new Error(`session is currently open by a live writer (${path.join(srcDir, 'session.lock')}); close it before replacing`)
   }
   const t0 = Date.now()
-  const { header, nodes, total, lastTitle, knobs } = await readSurface(src)
+  const { header, nodes, total, lastTitle, knobs, carried } = await readSurface(src)
   if (header?.version !== 4) return { skipped: true, reason: `session format v${String(header?.version)} not supported`, beforeBytes: before }
   if (header.isSeeded === true) return { skipped: true, reason: 'seeded session (fork/subagent) not supported yet', beforeBytes: before }
   const bySeq = await readEvents(src, nodes.map(n => n.seq))
   const groups = groupTurns(nodes, bySeq)
+  // A goal round message is validated against the goal chain that precedes it in
+  // the log. The transcript moves carried chains ahead of the turns, which would
+  // change that relationship, so leave such a session unslimmed.
+  const hasGoalRounds = groups.some(g => g.events.some(ev =>
+    ev.type === 'user/message' && ev.data?.source?.kind === 'goal'))
+  if (hasGoalRounds) return { skipped: true, reason: 'goal round messages in this session; slimming would reorder the goal chain', beforeBytes: before }
   // Keep the existing user-set title on a re-slim; only an explicit override wins.
   const effectiveTitle = title ?? lastTitle?.data?.title
-  const { events, turns } = buildTranscript(header, groups, { title: effectiveTitle, knobs })
+  const { events, turns } = buildTranscript(header, groups, { title: effectiveTitle, knobs, carried })
   const analyzeMs = Date.now() - t0
 
   const orig = transcriptHash(groups)

@@ -11,9 +11,9 @@ import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { Context } from '@deepseek-ai/cordis'
 import { apply as mountSlim } from '../plugin/index.js'
 import { slimSession } from '../src/slim.mjs'
+import { mountRuntime } from './harness.mjs'
 
 const root = mkdtempSync(path.join(os.tmpdir(), 'slim-edge-'))
 const id = 'session-00000000-0000-4000-8000-000000000002'
@@ -24,11 +24,7 @@ const dir = path.join(project, id)
 const logs = []
 
 async function makeSession(sessionId, { seeded = false } = {}) {
-  const ctx = new Context()
-  const smod = await import('@deepseek-ai/dsh-session')
-  await ctx.plugin({ name: 'sessions', apply: smod.SessionStore })
-  const pmod = await import('@deepseek-ai/dsh-session-persistence-jsonl')
-  await ctx.plugin({ name: 'persistence', apply: c => pmod.apply(c, { root, compression: 'zstd' }) })
+  const ctx = await mountRuntime(root)
   const handle = await ctx.get('sessionPersistence').create({ version: 4, id: sessionId, createdAt: Date.now(), cwd, isSeeded: seeded, delegationDepth: 0 })
   const events = []
   let seq = 0
@@ -44,21 +40,15 @@ async function makeSession(sessionId, { seeded = false } = {}) {
   await ctx.scope?.dispose?.()
 }
 
-function makeContext() {
-  const ctx = new Context()
-  return (async () => {
-    const smod = await import('@deepseek-ai/dsh-session')
-    await ctx.plugin({ name: 'sessions', apply: smod.SessionStore })
-    const pmod = await import('@deepseek-ai/dsh-session-persistence-jsonl')
-    await ctx.plugin({ name: 'persistence', apply: c => pmod.apply(c, { root, compression: 'zstd' }) })
-    const fake = {
-      sessionPersistence: ctx.get('sessionPersistence'),
-      logger: { info: (m) => logs.push(m), warn: (m) => logs.push('WARN ' + m) },
-      effect: (fn) => fn(),
-    }
-    mountSlim(fake, { minBytes: 1, keepArchives: 1, timeoutMs: 60_000 })
-    return ctx
-  })()
+async function makeContext() {
+  const ctx = await mountRuntime(root)
+  const fake = {
+    sessionPersistence: ctx.get('sessionPersistence'),
+    logger: { info: (m) => logs.push(m), warn: (m) => logs.push('WARN ' + m) },
+    effect: (fn) => fn(),
+  }
+  mountSlim(fake, { minBytes: 1, keepArchives: 1, timeoutMs: 60_000 })
+  return ctx
 }
 
 const size = (p) => statSync(p).size

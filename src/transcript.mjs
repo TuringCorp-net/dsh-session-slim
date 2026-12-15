@@ -19,10 +19,28 @@ export const SURFACE_TYPES = new Set([
  * last-write-wins projection state, so the transcript carries the final value
  * of each — dropping them makes a resumed session fall back to composition
  * defaults, which silently changed a user's permissions after slimming.
+ *
+ * DSH 0.2.2 already wrote agent-preset/selected, plan/mode and team/mode; DSH
+ * 0.3.0 added workspace-root/change (the execution host and directory a resumed
+ * session runs on). All of them are last-write-wins session settings, so the
+ * transcript carries their final value as well.
  */
 export const KNOB_TYPES = new Set([
+  // permission / sandbox / model (0.2.x and 0.3.x)
   'permission/preset', 'sandbox/mode', 'approval/policy', 'model/selection',
+  // session-level selections
+  'agent-preset/selected', 'plan/mode', 'team/mode',
+  // 0.3.0: execution host + directory the session selected
+  'workspace-root/change',
 ])
+
+/**
+ * Ordered state chains: every instance is kept, in its original order, because
+ * DSH folds them sequentially and validates each step against the previous one
+ * (goal/change is a create / edit / pause / ... revision chain). Last-write-wins
+ * handling would make the fold fail.
+ */
+export const CARRIED_TYPES = new Set(['goal/change'])
 
 /** Stream one decoded JSONL record per line from a zstd-compressed session log. */
 export async function * streamEvents(srcPath) {
@@ -41,6 +59,7 @@ export async function * streamEvents(srcPath) {
 export async function readSurface(srcPath) {
   const nodes = []
   const knobs = new Map()
+  const carried = []
   let header = null
   let total = 0
   let lastTitle = null
@@ -53,6 +72,7 @@ export async function readSurface(srcPath) {
       continue
     }
     if (KNOB_TYPES.has(ev.type)) { knobs.set(ev.type, ev); continue }
+    if (CARRIED_TYPES.has(ev.type)) { carried.push(ev); continue }
     if (!SURFACE_TYPES.has(ev.type)) continue
     const op = ev.surfaceOp
     if (op === undefined || op === 'append') { nodes.push({ seq: ev.seq, type: ev.type }); continue }
@@ -61,7 +81,7 @@ export async function readSurface(srcPath) {
     if (a < 0 || b < a) { nodes.push({ seq: ev.seq, type: ev.type }); continue }
     nodes.splice(a, b - a + 1, { seq: ev.seq, type: ev.type })
   }
-  return { header, nodes, total, lastTitle, knobs: [...knobs.values()].sort((a, b) => a.seq - b.seq) }
+  return { header, nodes, total, lastTitle, knobs: [...knobs.values()].sort((a, b) => a.seq - b.seq), carried }
 }
 
 /** Read the payloads of exactly the given sequence numbers. */
@@ -126,6 +146,13 @@ export function buildTranscript(header, groups, options = {}) {
   // Settings first, exactly where DSH itself writes them: before turn 1 and
   // outside any step.
   for (const ev of options.knobs ?? []) {
+    const copy = { ...ev, seq: seq++, time: ev.time ?? (header.createdAt ?? Date.now()) }
+    delete copy.surfaceOp
+    delete copy.sourceEventSeqs
+    events.push(copy)
+  }
+  // Ordered state chains keep every instance; the fold revalidates each step.
+  for (const ev of options.carried ?? []) {
     const copy = { ...ev, seq: seq++, time: ev.time ?? (header.createdAt ?? Date.now()) }
     delete copy.surfaceOp
     delete copy.sourceEventSeqs

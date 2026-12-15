@@ -61,6 +61,29 @@ node bin/slim.mjs search <archive/....zstd> --query "关键字" [--from 2026-11-
 - turn 是按"一条用户消息 + 它的回复"重新分组的，`turn` 编号与原始会话不同。
 - 需要系统里有 `zstd` 命令。
 
+## DSH 兼容性
+
+同时适配 **DSH 0.2.2-rc.x** 与 **DSH 0.3.0-rc.2**（0.3.0 需要 Node ≥ 24.22.3，0.2.x 需要 ≥ 22）。两版的差异，插件都得跟着变：
+
+| | 0.2.2-rc.x | 0.3.0-rc.2 |
+|---|---|---|
+| `SessionStore` | 由 `@deepseek-ai/dsh-session` 导出 | 挪到 `@deepseek-ai/dsh-session-store` |
+| `sessions.prepare()` | `prepare(id, { seed, meta, … })` | `prepare(data, { mode })`，data 来自 `ctx.sessionData` |
+| 会话日志格式 | v4 | v4（未变） |
+| 保留的设置事件 | 4 个 knob + 3 个会话选择 | 同上，另加 `workspace-root/change` |
+
+v0.2.0 会探测运行的是哪一版：存在 `dsh-session-store` / `dsh-session-data-persisted` 就挂上（挂载日志显示 `resolved=4/4, optional=2/2`），否则走 0.2.x 的 API。遇到未知布局时**失败是安全的**：打一条警告，会话照原样打开。
+
+## 会话设置会被保留
+
+DSH 有一些**会话级设置**是从日志推导、而不是放在 header 里的；瘦身后如果这些事件丢了，恢复出来的会话就会悄悄退回默认值（权限被重置就是这样发生的）。0.1.4 开始保留其中每个的最终值，0.2.0 把清单补全为 0.2.x/0.3.x 跟踪的全部「最后写入生效」设置：
+
+- 权限与模型 —— `permission/preset`、`sandbox/mode`、`approval/policy`、`model/selection`
+- 会话选择 —— `agent-preset/selected`、`plan/mode`、`team/mode`
+- **仅 0.3.0** —— `workspace-root/change`（会话选定的执行主机与工作目录）
+
+`goal/change` 是**有顺序的版本链**（create → edit → complete …），所以 transcript 会按原顺序保留**每一条**；若会话里 goal 链与 goal 轮次消息交错出现，则宁可不瘦身（跳过），也不重排。
+
 ## 目录
 
 ```
@@ -81,7 +104,7 @@ Checked before you install — missing pieces fail at install or first open:
 | **pnpm** | `dsh plugin add` forwards to pnpm in the profile directory | `pnpm -v` (missing: `corepack enable pnpm`) |
 | **`zstd` CLI** | the child decompresses the session log with it | `zstd --version` (missing: `apt install zstd`) |
 | `git` | only for `github:` / git specs | `git --version` |
-| DSH 0.2.2-rc.x | `sessionPersistence.open` + `sessions.prepare` | `dsh --version` |
+| DSH **0.2.2-rc.x** 或 **0.3.0-rc.2** | `sessionPersistence.open` + `sessions.prepare`（见下方「DSH 兼容性」） | `dsh --version` |
 
 Installing needs network access to the package source (GitHub or npm). If `github:` installs hang, your host blocks `github.com`; use the tarball URL instead:
 

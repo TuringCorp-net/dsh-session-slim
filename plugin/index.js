@@ -27,31 +27,53 @@ const execFileAsync = promisify(execFile)
  * The child process has none of the host's profile module routing, so hand it
  * absolute file URLs for every harness package it needs.
  */
-function resolution() {
-  const env = {}
-  const entries = {
-    DSH_SLIM_CORDIS: '@deepseek-ai/cordis',
-    DSH_SLIM_SESSION: '@deepseek-ai/dsh-session',
-    DSH_SLIM_PERSISTENCE: '@deepseek-ai/dsh-session-persistence-jsonl',
-    DSH_SLIM_FLOCK: '@deepseek-ai/node-addon-system/flock',
-  }
+const REQUIRED_PACKAGES = {
+  DSH_SLIM_CORDIS: '@deepseek-ai/cordis',
+  DSH_SLIM_SESSION: '@deepseek-ai/dsh-session',
+  DSH_SLIM_PERSISTENCE: '@deepseek-ai/dsh-session-persistence-jsonl',
+  DSH_SLIM_FLOCK: '@deepseek-ai/node-addon-system/flock',
+}
+
+/**
+ * Packages that only DSH 0.3.0+ ships. 0.2.x keeps SessionStore inside
+ * dsh-session and needs no SessionData service; the child process falls back
+ * to those older APIs when these resolve to nothing.
+ */
+const OPTIONAL_PACKAGES = {
+  DSH_SLIM_SESSIONSTORE: '@deepseek-ai/dsh-session-store',
+  DSH_SLIM_SESSIONDATA: '@deepseek-ai/dsh-session-data-persisted',
+}
+
+function resolveSpecifier(specifier, bases) {
+  try { return import.meta.resolve(specifier) } catch { /* try the binary tree below */ }
   // A profile install may not expose the packages to import.meta.resolve; the
   // running DSH binary always sits next to them, so try its tree as well.
-  const bases = [process.argv[1], new URL(import.meta.url).pathname].filter(Boolean)
-  for (const [key, specifier] of Object.entries(entries)) {
-    try { env[key] = import.meta.resolve(specifier) } catch { /* try the binary tree below */ }
-    if (env[key] === undefined) {
-      for (const base of bases) {
-        try {
-          const url = createRequire(base).resolve(specifier)
-          env[key] = url.startsWith('file:') ? url : `file://${url}`
-          break
-        } catch { /* next base */ }
-      }
-    }
+  for (const base of bases) {
+    try {
+      const url = createRequire(base).resolve(specifier)
+      return url.startsWith('file:') ? url : `file://${url}`
+    } catch { /* next base */ }
   }
+  return undefined
+}
+
+function resolution() {
+  const env = {}
+  const bases = [process.argv[1], new URL(import.meta.url).pathname].filter(Boolean)
+  const count = (packages) => {
+    let ok = 0
+    for (const [key, specifier] of Object.entries(packages)) {
+      const url = resolveSpecifier(specifier, bases)
+      if (url === undefined) continue
+      env[key] = url
+      ok++
+    }
+    return `${ok}/${Object.keys(packages).length}`
+  }
+  const required = count(REQUIRED_PACKAGES)
+  const optional = count(OPTIONAL_PACKAGES)
   env.DSH_SLIM_BASE = process.argv[1] ?? new URL(import.meta.url).pathname
-  return env
+  return { env, required, optional }
 }
 const CLI = fileURLToPath(new URL('../bin/slim.mjs', import.meta.url))
 
@@ -83,9 +105,9 @@ export function apply(ctx, config = {}) {
     ctx.logger?.info?.('session-slim: disabled by config')
     return
   }
-  const resolved = resolution()
-  const resolvedCount = Object.keys(resolved).filter(key => key !== 'DSH_SLIM_BASE').length
-  console.log(`[SESSION-SLIM] mounted (minBytes=${opts.minBytes}, keepArchives=${opts.keepArchives}, resolved=${resolvedCount}/4)`)
+  const { env: resolvedEnv, required: resolvedCount, optional: optionalCount } = resolution()
+  const optionalNote = optionalCount === '0/2' ? '' : `, optional=${optionalCount}`
+  console.log(`[SESSION-SLIM] mounted (minBytes=${opts.minBytes}, keepArchives=${opts.keepArchives}, resolved=${resolvedCount}${optionalNote})`)
   ctx.logger?.info?.(`session-slim: mounted (minBytes=${opts.minBytes}, keepArchives=${opts.keepArchives})`)
   const service = ctx.sessionPersistence
   if (service === undefined || typeof service.open !== 'function') {
@@ -136,7 +158,7 @@ export function apply(ctx, config = {}) {
       const { stdout } = await execFileAsync(process.execPath, [
         CLI, 'slim', dir, '--replace', '--force', '--json',
         '--keep-archives', String(opts.keepArchives),
-      ], { timeout: opts.timeoutMs, maxBuffer: 1 << 20, env: { ...process.env, ...resolution() } })
+      ], { timeout: opts.timeoutMs, maxBuffer: 1 << 20, env: { ...process.env, ...resolvedEnv } })
       const result = JSON.parse(stdout.trim().split('\n').pop())
       if (result.skipped) {
         if (opts.verbose) ctx.logger?.info?.(`session-slim: "${sessionId}" skipped (${result.reason})`)

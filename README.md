@@ -32,7 +32,7 @@ Checked before you install — missing pieces fail at install or first open:
 | **pnpm** | `dsh plugin add` forwards to pnpm in the profile directory | `pnpm -v` (missing: `corepack enable pnpm`) |
 | **`zstd` CLI** | the child decompresses the session log with it | `zstd --version` (missing: `apt install zstd`) |
 | `git` | only for `github:` / git specs | `git --version` |
-| DSH 0.2.2-rc.x | `sessionPersistence.open` + `sessions.prepare` | `dsh --version` |
+| DSH **0.2.2-rc.x** or **0.3.0-rc.2** | `sessionPersistence.open` + `sessions.prepare` (see [DSH compatibility](#dsh-compatibility)) | `dsh --version` |
 
 Installing needs network access to the package source (GitHub or npm). If `github:` installs hang, your host blocks `github.com`; use the tarball URL instead:
 
@@ -97,14 +97,40 @@ Measured on a 69 MB / 100k-event session:
 
 Afterwards every open costs one `stat`. Sessions between `minBytes` and a few MB take well under a second; a session that grows past the threshold again is slimmed again on its next open.
 
+## DSH compatibility
+
+Tested against both **DSH 0.2.2-rc.x** and **DSH 0.3.0-rc.2** (Node ≥ 24.22.3 for
+0.3.0, ≥ 22 for 0.2.x). The two releases differ in ways this plugin has to follow:
+
+| | 0.2.2-rc.x | 0.3.0-rc.2 |
+|---|---|---|
+| `SessionStore` | exported by `@deepseek-ai/dsh-session` | moved to `@deepseek-ai/dsh-session-store` |
+| `sessions.prepare()` | `prepare(id, { seed, meta, … })` | `prepare(data, { mode })` over a `SessionData` from `ctx.sessionData` |
+| session log format | v4 | v4 (unchanged) |
+| preserved settings | 4 knobs + 3 session selections | same, plus `workspace-root/change` |
+
+v0.2.0 detects which build it runs against: it mounts `dsh-session-store` and
+`dsh-session-data-persisted` when they exist (the mount line then shows
+`resolved=4/4, optional=2/2`) and falls back to the 0.2.x APIs otherwise. On an
+unknown layout the slimming fails safe — it logs a warning and the session opens
+exactly as before.
+
 ## Session settings are carried over
 
-The permission knobs (`permission/preset`, `sandbox/mode`, `approval/policy`) and
-the session's model choice (`model/selection`) are not in the message stream —
-DSH derives them from the log, and a transcript without them makes a resumed
-session fall back to composition defaults. 0.1.1–0.1.3 got this wrong and could
-silently reset a session's permissions after slimming; **0.1.4 preserves the
-final value of each** and writes them where DSH itself writes them, before turn 1.
+DSH derives several per-session settings from the log rather than from the
+header, and a transcript without them makes a resumed session fall back to
+composition defaults. **0.1.4** started preserving the final value of each;
+**0.2.0** extends the list to every last-write-wins setting DSH 0.2.x/0.3.x
+tracks:
+
+- permissions & model — `permission/preset`, `sandbox/mode`, `approval/policy`, `model/selection`
+- session selections — `agent-preset/selected`, `plan/mode`, `team/mode`
+- **0.3.0 only** — `workspace-root/change` (the execution host and directory the session runs on)
+
+`goal/change` is an ordered revision chain (`create` → `edit` → `complete` …), so
+the transcript carries **every** instance in its original order. A session whose
+goal rounds are interleaved with the chain is left unslimmed rather than
+reordered.
 
 Sessions slimmed by an earlier version can be repaired in place:
 

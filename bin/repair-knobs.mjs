@@ -10,7 +10,7 @@
  */
 import { existsSync, readdirSync, statSync } from 'node:fs'
 import path from 'node:path'
-import { Context } from '@deepseek-ai/cordis'
+import { runtime } from '../src/slim.mjs'
 import { KNOB_TYPES, streamEvents } from '../src/transcript.mjs'
 
 const argv = process.argv.slice(2)
@@ -51,11 +51,7 @@ for (const project of projects) {
       results.push({ id: entry.name, action: 'would-restore', kinds: missing.map(ev => `${ev.type}=${JSON.stringify(ev.data)}`) })
       continue
     }
-    const ctx = new Context()
-    const smod = await import('@deepseek-ai/dsh-session')
-    await ctx.plugin({ name: 'sessions', apply: smod.SessionStore })
-    const pmod = await import('@deepseek-ai/dsh-session-persistence-jsonl')
-    await ctx.plugin({ name: 'persistence', apply: c => pmod.apply(c, { root, compression: 'zstd' }) })
+    const { ctx } = await runtime(root)
     try {
       const handle = await ctx.get('sessionPersistence').open(entry.name, 'write')
       const cold = await handle.read(0, undefined, {})
