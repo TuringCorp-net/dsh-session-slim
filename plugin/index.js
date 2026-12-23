@@ -79,7 +79,6 @@ const CLI = fileURLToPath(new URL('../bin/slim.mjs', import.meta.url))
 
 export const name = 'session-slim'
 export const inject = ['sessionPersistence']
-export const Config = null
 
 const DEFAULTS = {
   enabled: true,
